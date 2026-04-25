@@ -1,0 +1,1445 @@
+# ============================================================
+#  TERRITORY BOW  —  4-player territory minigame
+#  MAde in: Skript 2.12.2
+#  Place in:   plugins/Skript/scripts/territory_bow.sk
+#  Warning: this must be placed in a superflat world otherwise you might have issues such as map creating in cave
+# ============================================================
+#
+#  CURRENCY SYSTEM:
+#    - Earn coins equal to new blocks painted each turn
+#    - Double Coins upgrade doubles earnings for 3 turns
+#    - Right-click the Gold Nugget in hotbar slot 2 to open shop
+#
+#  SHOP ITEMS (coins):
+#    Big Stamp    30c  — next shot paints 10x10
+#    Double Coins 50c  — earn 2x coins for 3 turns
+#    Armor        40c  — next erode/steal against you cut by 50%
+#    Extra Turn   60c  — take a second turn right after this one
+#    Gamble       FREE — 50/50: success = everyone else loses half
+#                        territory; fail = you lose half coins + half territory
+#                        either way consumes your turn
+#
+#  UPGRADE STRIPPING:
+#    When your block count falls, your most recent purchase is
+#    refunded at 50% if you can no longer afford it (block threshold)
+#
+#  BUFF DROPS:
+#    10% chance per turn after shooting — rare random bonus effect
+# ============================================================
+
+# ── CONFIG ──────────────────────────────────────────────────
+options:
+    world:  minigame
+    ox:     0
+    oz:     0
+    oy:     4
+    size:   32
+
+# ── TEAM COMMAND ─────────────────────────────────────────────
+command /team:
+    trigger:
+        if {tbow::active} is true:
+            send "&cThe game is already running!" to player
+            stop
+        tbow_open_team_menu(player)
+
+# ── FUNCTION: OPEN TEAM SELECTION MENU ───────────────────────
+function tbow_open_team_menu(p: player):
+    open chest inventory with 1 row named "TBowTeam" for {_p}
+    wait 1 tick
+    # Red team — slot 1
+    set {_redtaken} to false
+    loop {tbow::players::*}:
+        if loop-value is not {_p}:
+            if {tbow::color::%loop-value%} is "red":
+                set {_redtaken} to true
+    if {_redtaken} is true:
+        set slot 1 of {_p}'s current inventory to red concrete named "&c&lRED &7(taken)" with lore "&8This team is taken"
+    else if {tbow::color::%{_p}%} is "red":
+        set slot 1 of {_p}'s current inventory to red concrete named "&c&lRED &a✔ (your team)" with lore "&7Click to deselect"
+    else:
+        set slot 1 of {_p}'s current inventory to red concrete named "&c&lRED" with lore "&7Click to join Red"
+    # Blue team — slot 3
+    set {_bluetaken} to false
+    loop {tbow::players::*}:
+        if loop-value is not {_p}:
+            if {tbow::color::%loop-value%} is "blue":
+                set {_bluetaken} to true
+    if {_bluetaken} is true:
+        set slot 3 of {_p}'s current inventory to blue concrete named "&9&lBLUE &7(taken)" with lore "&8This team is taken"
+    else if {tbow::color::%{_p}%} is "blue":
+        set slot 3 of {_p}'s current inventory to blue concrete named "&9&lBLUE &a✔ (your team)" with lore "&7Click to deselect"
+    else:
+        set slot 3 of {_p}'s current inventory to blue concrete named "&9&lBLUE" with lore "&7Click to join Blue"
+    # Green team — slot 5
+    set {_greentaken} to false
+    loop {tbow::players::*}:
+        if loop-value is not {_p}:
+            if {tbow::color::%loop-value%} is "green":
+                set {_greentaken} to true
+    if {_greentaken} is true:
+        set slot 5 of {_p}'s current inventory to green concrete named "&a&lGREEN &7(taken)" with lore "&8This team is taken"
+    else if {tbow::color::%{_p}%} is "green":
+        set slot 5 of {_p}'s current inventory to green concrete named "&a&lGREEN &a✔ (your team)" with lore "&7Click to deselect"
+    else:
+        set slot 5 of {_p}'s current inventory to green concrete named "&a&lGREEN" with lore "&7Click to join Green"
+    # Yellow team — slot 7
+    set {_yellowtaken} to false
+    loop {tbow::players::*}:
+        if loop-value is not {_p}:
+            if {tbow::color::%loop-value%} is "yellow":
+                set {_yellowtaken} to true
+    if {_yellowtaken} is true:
+        set slot 7 of {_p}'s current inventory to yellow concrete named "&e&lYELLOW &7(taken)" with lore "&8This team is taken"
+    else if {tbow::color::%{_p}%} is "yellow":
+        set slot 7 of {_p}'s current inventory to yellow concrete named "&e&lYELLOW &a✔ (your team)" with lore "&7Click to deselect"
+    else:
+        set slot 7 of {_p}'s current inventory to yellow concrete named "&e&lYELLOW" with lore "&7Click to join Yellow"
+
+# ── EVENT: TEAM MENU CLICK HANDLER ───────────────────────────
+on inventory click:
+    if event-inventory's name is not "TBowTeam":
+        stop
+    cancel event
+    set {_slot} to index of event-slot
+    if {_slot} > 8:
+        stop
+    set {_p} to player
+    if {tbow::active} is true:
+        send "&cThe game is already running!" to {_p}
+        close {_p}'s inventory
+        stop
+    set {_chosen} to ""
+    if {_slot} = 1:
+        set {_chosen} to "red"
+    else if {_slot} = 3:
+        set {_chosen} to "blue"
+    else if {_slot} = 5:
+        set {_chosen} to "green"
+    else if {_slot} = 7:
+        set {_chosen} to "yellow"
+    else:
+        stop
+    # Check if taken by someone else
+    loop {tbow::players::*}:
+        if loop-value is not {_p}:
+            if {tbow::color::%loop-value%} is {_chosen}:
+                play sound "block.note_block.bass" at {_p}
+                send "&cThat team is already taken!" to {_p}
+                stop
+    # If already on this team, deselect
+    if {tbow::color::%{_p}%} is {_chosen}:
+        delete {tbow::color::%{_p}%}
+        delete {tbow::players::%{_p}%}
+        set {_newlist} to ""
+        loop {tbow::players::*}:
+            if loop-value is {_p}:
+                remove loop-value from {tbow::players::*}
+        set display name of {_p} to "%{_p}%"
+        set {_cc} to tbow_cc({_chosen})
+        play sound "block.note_block.bass" at {_p}
+        send "&7Left %{_cc}%%{_chosen}%&7 team." to {_p}
+        close {_p}'s inventory
+        stop
+    # Join the team
+    set {tbow::color::%{_p}%} to {_chosen}
+    if {tbow::players::*} does not contain {_p}:
+        add {_p} to {tbow::players::*}
+    set {_cc} to tbow_cc({_chosen})
+    set display name of {_p} to "%{_cc}%%{_p}%"
+    play sound "entity.experience_orb.pickup" at {_p}
+    send "&aJoined %{_cc}%%{_chosen}%&a team! Players ready: &f%size of {tbow::players::*}%&f/4" to {_p}
+    broadcast "&7%{_p}% &7joined %{_cc}%%{_chosen}%&7 team"
+    close {_p}'s inventory
+
+# ── START COMMAND ────────────────────────────────────────────
+command /tstart:
+    trigger:
+        if {tbow::active} is true:
+            send "&cA game is already running!" to player
+            stop
+        if size of {tbow::players::*} < 2:
+            send "&cNeed at least 2 players. Each player must run /team first." to player
+            stop
+        tbow_open_size_menu(player)
+
+# ── FUNCTION: OPEN SIZE SELECTION MENU ───────────────────────
+function tbow_open_size_menu(p: player):
+    open chest inventory with 1 row named "TBowSize" for {_p}
+    wait 1 tick
+    set slot 2 of {_p}'s current inventory to green terracotta named "&a&l32x32" with lore "&7Large arena — more room to paint"
+    set slot 6 of {_p}'s current inventory to yellow terracotta named "&e&l16x16" with lore "&7Small arena — faster, more chaotic"
+
+# ── EVENT: SIZE MENU CLICK HANDLER ───────────────────────────
+on inventory click:
+    if event-inventory's name is not "TBowSize":
+        stop
+    cancel event
+    set {_slot} to index of event-slot
+    set {_p} to player
+    if {tbow::active} is true:
+        send "&cA game is already running!" to {_p}
+        close {_p}'s inventory
+        stop
+    if {_slot} = 2:
+        set {tbow::arenasize} to 32
+    else if {_slot} = 6:
+        set {tbow::arenasize} to 16
+    else:
+        stop
+    close {_p}'s inventory
+    broadcast "&eBuilding &b%{tbow::arenasize}%x%{tbow::arenasize}%&e arena..."
+    tbow_build_arena()
+    wait 20 ticks
+    tbow_start_game()
+
+# ── STOP COMMAND ─────────────────────────────────────────────
+command /tstop:
+    trigger:
+        tbow_reset()
+        broadcast "&cGame stopped by &e%player%&c."
+
+# ── FUNCTION: CHAT COLOUR CODE ───────────────────────────────
+function tbow_cc(color: text) :: text:
+    if {_color} is "red":
+        return "&c"
+    if {_color} is "blue":
+        return "&9"
+    if {_color} is "green":
+        return "&a"
+    if {_color} is "yellow":
+        return "&e"
+    return "&f"
+
+# ── FUNCTION: BLOCK TYPE FOR COLOUR ──────────────────────────
+function tbow_block(color: text) :: item type:
+    if {_color} is "red":
+        return red concrete
+    if {_color} is "blue":
+        return blue concrete
+    if {_color} is "green":
+        return green concrete
+    if {_color} is "yellow":
+        return yellow concrete
+    return white concrete
+
+# ── FUNCTION: SPAWN LOCATION PER COLOUR ──────────────────────
+function tbow_spawn(color: text) :: location:
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_oy} to {@oy}
+    set {_s}  to {tbow::arenasize}
+    set {_w}  to the world named "{@world}"
+    if {_color} is "red":
+        return location({_ox} + 3, {_oy} + 1, {_oz} + 3, {_w})
+    if {_color} is "blue":
+        return location({_ox} + {_s} - 2, {_oy} + 1, {_oz} + 3, {_w})
+    if {_color} is "green":
+        return location({_ox} + 3, {_oy} + 1, {_oz} + {_s} - 2, {_w})
+    if {_color} is "yellow":
+        return location({_ox} + {_s} - 2, {_oy} + 1, {_oz} + {_s} - 2, {_w})
+    return location({_ox} + floor({_s} / 2), {_oy} + 1, {_oz} + floor({_s} / 2), {_w})
+
+# ── FUNCTION: BUILD ARENA ─────────────────────────────────────
+function tbow_build_arena():
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_oy} to {@oy}
+    set {_s}  to {tbow::arenasize}
+    set {_w}  to the world named "{@world}"
+    set {_fw} to {_s} + 2
+    set {_total} to {_fw} * {_fw}
+    loop {_total} times:
+        set {_i}  to loop-number - 1
+        set {_xi} to floor({_i} / {_fw})
+        set {_zi} to {_i} - (floor({_i} / {_fw}) * {_fw})
+        set block at location({_ox} + {_xi}, {_oy}, {_oz} + {_zi}, {_w}) to white concrete
+    loop {_fw} times:
+        set {_i} to loop-number - 1
+        set block at location({_ox} + {_i}, {_oy} + 1, {_oz}, {_w})             to gray concrete
+        set block at location({_ox} + {_i}, {_oy} + 2, {_oz}, {_w})             to gray concrete
+        set block at location({_ox} + {_i}, {_oy} + 1, {_oz} + {_s} + 1, {_w}) to gray concrete
+        set block at location({_ox} + {_i}, {_oy} + 2, {_oz} + {_s} + 1, {_w}) to gray concrete
+        set block at location({_ox}, {_oy} + 1, {_oz} + {_i}, {_w})             to gray concrete
+        set block at location({_ox}, {_oy} + 2, {_oz} + {_i}, {_w})             to gray concrete
+        set block at location({_ox} + {_s} + 1, {_oy} + 1, {_oz} + {_i}, {_w}) to gray concrete
+        set block at location({_ox} + {_s} + 1, {_oy} + 2, {_oz} + {_i}, {_w}) to gray concrete
+    set {_cx} to {_ox} + floor({_s} / 2)
+    set {_cz} to {_oz} + floor({_s} / 2)
+    set block at location({_cx}, {_oy}, {_cz}, {_w}) to gold block
+    set block at location({_cx}, {_oy} + 1, {_cz}, {_w}) to stone pressure plate
+    tbow_paint_zone({_ox} + 1, {_oz} + 1, 6, "red")
+    tbow_paint_zone({_ox} + {_s} - 5, {_oz} + 1, 6, "blue")
+    tbow_paint_zone({_ox} + 1, {_oz} + {_s} - 5, 6, "green")
+    tbow_paint_zone({_ox} + {_s} - 5, {_oz} + {_s} - 5, 6, "yellow")
+
+# ── FUNCTION: PAINT A RECTANGULAR ZONE ───────────────────────
+function tbow_paint_zone(sx: number, sz: number, size: number, color: text):
+    set {_mat}   to tbow_block({_color})
+    set {_w}     to the world named "{@world}"
+    set {_oy}    to {@oy}
+    set {_total} to {_size} * {_size}
+    loop {_total} times:
+        set {_i}  to loop-number - 1
+        set {_xi} to floor({_i} / {_size})
+        set {_zi} to {_i} - (floor({_i} / {_size}) * {_size})
+        set block at location({_sx} + {_xi}, {_oy}, {_sz} + {_zi}, {_w}) to {_mat}
+
+# ── FUNCTION: STAMP 6x6 — returns new blocks painted ─────────
+function tbow_stamp(p: player, cx: number, cz: number) :: number:
+    set {_mat} to tbow_block({tbow::color::%{_p}%})
+    set {_w}   to the world named "{@world}"
+    set {_oy}  to {@oy}
+    set {_ox}  to {@ox}
+    set {_oz}  to {@oz}
+    set {_s}   to {@size}
+    set {_count} to 0
+    loop 6 times:
+        set {_xi} to loop-number-1 - 3
+        loop 6 times:
+            set {_inner} to loop-number-2
+            set {_zi} to {_inner} - 3
+            set {_bx} to {_cx} + {_xi}
+            set {_bz} to {_cz} + {_zi}
+            if {_bx} < {_ox} + 1:
+                set {_bx} to {_ox} + 1
+            if {_bx} > {_ox} + {_s}:
+                set {_bx} to {_ox} + {_s}
+            if {_bz} < {_oz} + 1:
+                set {_bz} to {_oz} + 1
+            if {_bz} > {_oz} + {_s}:
+                set {_bz} to {_oz} + {_s}
+            if block at location({_bx}, {_oy}, {_bz}, {_w}) is not {_mat}:
+                set block at location({_bx}, {_oy}, {_bz}, {_w}) to {_mat}
+                add 1 to {_count}
+    add {_count} to {tbow::scores::%{_p}%}
+    return {_count}
+
+# ── FUNCTION: AWARD COINS ─────────────────────────────────────
+function tbow_award_coins(p: player, newblocks: number):
+    if {_newblocks} <= 0:
+        stop
+    set {_earned} to {_newblocks}
+    if {tbow::doublecoins::%{_p}%} > 0:
+        set {_earned} to {_newblocks} * 2
+        subtract 1 from {tbow::doublecoins::%{_p}%}
+        if {tbow::doublecoins::%{_p}%} <= 0:
+            delete {tbow::doublecoins::%{_p}%}
+            send "&7(Double Coins expired)" to {_p}
+    add {_earned} to {tbow::coins::%{_p}%}
+    set {_cc} to tbow_cc({tbow::color::%{_p}%})
+    send action bar "&6+%{_earned}%c &7(total: &6%{tbow::coins::%{_p}%}%c&7)" to {_p}
+
+# ── FUNCTION: STRIP MOST RECENT UPGRADE IF UNAFFORDABLE ──────
+function tbow_check_upgrade_strip(p: player):
+    set {_blocks} to {tbow::scores::%{_p}%}
+    set {_last}   to {tbow::lastupgrade::%{_p}%}
+    if {_last} is not set:
+        stop
+    set {_threshold} to 0
+    if {_last} is "bigstamp":
+        set {_threshold} to 30
+    if {_last} is "doublecoins":
+        set {_threshold} to 50
+    if {_last} is "armor":
+        set {_threshold} to 40
+    if {_last} is "extraturn":
+        set {_threshold} to 60
+    if {_blocks} >= {_threshold}:
+        stop
+    set {_refund} to floor({_threshold} / 2)
+    add {_refund} to {tbow::coins::%{_p}%}
+    if {_last} is "bigstamp":
+        delete {tbow::bigstamp::%{_p}%}
+    if {_last} is "doublecoins":
+        delete {tbow::doublecoins::%{_p}%}
+    if {_last} is "armor":
+        delete {tbow::armor::%{_p}%}
+    if {_last} is "extraturn":
+        delete {tbow::extraturn::%{_p}%}
+    delete {tbow::lastupgrade::%{_p}%}
+    set {_cc} to tbow_cc({tbow::color::%{_p}%})
+    send title "&c&lUPGRADE LOST" with subtitle "&7%{_last}% stripped! +%{_refund}%c refunded" to {_p} for 3 seconds
+    broadcast "%{_cc}%%{_p}% &7lost their &c%{_last}% &7upgrade (too few blocks)! +%{_refund}%c refunded."
+
+# ── FUNCTION: OPEN SHOP GUI ───────────────────────────────────
+function tbow_open_shop(p: player):
+    if {_p} is not {tbow::turn}:
+        send "&cYou can only shop on your turn!" to {_p}
+        stop
+    set {_coins} to {tbow::coins::%{_p}%}
+    if {_coins} is not set:
+        set {_coins} to 0
+    open chest inventory with 3 rows named "TBowShop" for {_p}
+    wait 1 tick
+    set slot 10 of {_p}'s current inventory to emerald block named "&a&lBig Stamp &e(30c)" with lore "&7Next shot paints 10x10"
+    set slot 12 of {_p}'s current inventory to gold ingot named "&6&lDouble Coins &e(50c)" with lore "&72x coins for 3 turns"
+    set slot 14 of {_p}'s current inventory to iron chestplate named "&b&lArmor &e(40c)" with lore "&7Next erode/steal vs you cut 50%%"
+    set slot 16 of {_p}'s current inventory to clock named "&d&lExtra Turn &e(60c)" with lore "&7Take a second turn immediately"
+    set slot 22 of {_p}'s current inventory to nether star named "&5&lGAMBLE &e(FREE)" with lore "&750/50 — Win: everyone loses half territory||Lose: you lose half coins + half territory||&cConsumes your turn!"
+    send action bar "&6Coins: &e%{_coins}%c &7— click an item to buy!" to {_p}
+
+# ── EVENT: SHOP CLICK HANDLER ────────────────────────────────
+on inventory click:
+    if {tbow::active} is not true:
+        stop
+    if {tbow::players::*} does not contain player:
+        stop
+    if event-inventory's name is not "TBowShop":
+        stop
+    set {_slot} to index of event-slot
+    if {_slot} > 26:
+        cancel event
+        stop
+    cancel event
+    set {_p}    to player
+    set {_coins} to {tbow::coins::%{_p}%}
+    if {_coins} is not set:
+        set {_coins} to 0
+    set {_cc} to tbow_cc({tbow::color::%{_p}%})
+
+    if {_slot} = 10:
+        if {_coins} < 30:
+            send "&cNeed 30c, you have %{_coins}%c." to {_p}
+            stop
+        subtract 30 from {tbow::coins::%{_p}%}
+        set {tbow::bigstamp::%{_p}%} to true
+        set {tbow::lastupgrade::%{_p}%} to "bigstamp"
+        close {_p}'s inventory
+        send title "&a&lBIG STAMP" with subtitle "&7Next shot paints 10x10! (-30c)" to {_p} for 3 seconds
+        play sound "entity.player.levelup" at {_p}
+
+    else if {_slot} = 12:
+        if {_coins} < 50:
+            send "&cNeed 50c, you have %{_coins}%c." to {_p}
+            stop
+        subtract 50 from {tbow::coins::%{_p}%}
+        set {tbow::doublecoins::%{_p}%} to 3
+        set {tbow::lastupgrade::%{_p}%} to "doublecoins"
+        close {_p}'s inventory
+        send title "&6&lDOUBLE COINS" with subtitle "&72x coins for 3 turns! (-50c)" to {_p} for 3 seconds
+        play sound "entity.experience_orb.pickup" at {_p}
+
+    else if {_slot} = 14:
+        if {_coins} < 40:
+            send "&cNeed 40c, you have %{_coins}%c." to {_p}
+            stop
+        subtract 40 from {tbow::coins::%{_p}%}
+        set {tbow::armor::%{_p}%} to true
+        set {tbow::lastupgrade::%{_p}%} to "armor"
+        close {_p}'s inventory
+        send title "&b&lARMOR" with subtitle "&7Next attack vs you cut 50%%! (-40c)" to {_p} for 3 seconds
+        play sound "item.armor.equip_iron" at {_p}
+
+    else if {_slot} = 16:
+        if {_coins} < 60:
+            send "&cNeed 60c, you have %{_coins}%c." to {_p}
+            stop
+        subtract 60 from {tbow::coins::%{_p}%}
+        set {tbow::extraturn::%{_p}%} to true
+        set {tbow::lastupgrade::%{_p}%} to "extraturn"
+        close {_p}'s inventory
+        send title "&d&lEXTRA TURN" with subtitle "&7You shoot again after this turn! (-60c)" to {_p} for 3 seconds
+        play sound "entity.player.levelup" at {_p}
+
+    else if {_slot} = 22:
+        close {_p}'s inventory
+        tbow_do_gamble({_p})
+
+# ── FUNCTION: EXECUTE GAMBLE ──────────────────────────────────
+function tbow_do_gamble(p: player):
+    set {_cc}   to tbow_cc({tbow::color::%{_p}%})
+    broadcast "%{_cc}%%{_p}% &r&5&lGAMBLES &r&7— rolling the dice..."
+    play sound "entity.ender_eye.launch" at {_p}
+    wait 40 ticks
+    set {_flip} to random integer between 1 and 2
+
+    if {_flip} = 1:
+        send title "&5&lGAMBLE WIN!" with subtitle "&7Everyone else loses HALF territory!" to {_p} for 4 seconds
+        broadcast "%{_cc}%%{_p}% &r&5&lWON &r&7— all opponents lose half their territory!"
+        play sound "ui.toast.challenge_complete" at {_p}
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    set {_target} to loop-value
+                    set {_halfamt} to floor({tbow::scores::%{_target}%} / 2)
+                    tbow_erode({_target}, {_halfamt})
+                    set {_tcc} to tbow_cc({tbow::color::%{_target}%})
+                    send title "&c&lGAMBLED AWAY" with subtitle "&7You lost half your territory!" to {_target} for 4 seconds
+                    play sound "entity.wither.hurt" at {_target}
+    else:
+        set {_halfcoins}  to floor({tbow::coins::%{_p}%} / 2)
+        set {_halfblocks} to floor({tbow::scores::%{_p}%} / 2)
+        subtract {_halfcoins} from {tbow::coins::%{_p}%}
+        tbow_erode({_p}, {_halfblocks})
+        send title "&5&lGAMBLE FAIL" with subtitle "&7Lost %{_halfcoins}%c and half your territory!" to {_p} for 4 seconds
+        broadcast "%{_cc}%%{_p}% &r&5&lLOST &r&7— lost %{_halfcoins}%c and half territory!"
+        play sound "entity.wither.spawn" at {_p}
+
+    tbow_check_scores()
+    delete {tbow::shield::%{_p}%}
+    tbow_next_turn()
+
+# ── FUNCTION: START GAME ──────────────────────────────────────
+function tbow_start_game():
+    set {tbow::active} to true
+    set {tbow::totalturns} to 0
+    delete {tbow::eliminated::*}
+    delete {tbow::powerup::*}
+    delete {tbow::swordfight}
+    delete {tbow::swinv::*}
+    delete {tbow::swloc::*}
+
+    loop {tbow::players::*}:
+        set {_p}  to loop-value
+        set {_c}  to {tbow::color::%{_p}%}
+        set {_cc} to tbow_cc({_c})
+        teleport {_p} to tbow_spawn({_c})
+        set gamemode of {_p} to adventure
+        clear inventory of {_p}
+        set slot 0 of {_p}'s inventory to bow named "%{_cc}%%{_c}% Bow"
+        set slot 1 of {_p}'s inventory to gold nugget named "&6&lShop &7(right-click)"
+        set slot 2 of {_p}'s inventory to 64 of arrow
+        set {tbow::scores::%{_p}%} to 36
+        set {tbow::coins::%{_p}%} to 0
+        set max health of {_p} to 6
+        set health of {_p} to 6
+        apply saturation 10 to {_p} for 999999 seconds
+        send title "&6Territory Bow" with subtitle "&7Shoot to paint! Gold nugget = shop" to {_p} for 3 seconds
+        send "%{_cc}%Your color: %{_c}%&7. Paint blocks to earn coins. Right-click the gold nugget to shop!" to {_p}
+
+    set {tbow::turnindex} to 0
+    tbow_next_turn()
+
+# ── FUNCTION: RARE BUFF (10% chance after shot) ───────────────
+function tbow_maybe_buff(p: player):
+    set {_roll} to random integer between 1 and 10
+    if {_roll} is not 1:
+        stop
+    set {_buff} to random integer between 1 and 20
+    set {_cc}   to tbow_cc({tbow::color::%{_p}%})
+    broadcast "&6&l✦ RARE BUFF &r&7— %{_cc}%%{_p}% &7got a bonus!"
+
+    if {_buff} = 1:
+        set {tbow::extraturn::%{_p}%} to true
+        send title "&a&lDOUBLE SHOT" with subtitle "&7Shoot twice this turn!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lDOUBLE SHOT!"
+        play sound "entity.player.levelup" at {_p}
+
+    else if {_buff} = 2:
+        set {tbow::bigstamp::%{_p}%} to true
+        send title "&a&lMEGA STAMP" with subtitle "&7Next shot paints 10x10!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lMEGA STAMP!"
+        play sound "block.note_block.chime" at {_p}
+
+    else if {_buff} = 3:
+        set {tbow::tripleshot::%{_p}%} to 3
+        send title "&a&lTRIPLE SHOT" with subtitle "&7Shoot three times!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lTRIPLE SHOT!"
+        play sound "entity.player.levelup" at {_p}
+
+    else if {_buff} = 4:
+        set {_ploc} to location of {_p}
+        set {_pcx}  to floor(x-coordinate of {_ploc})
+        set {_pcz}  to floor(z-coordinate of {_ploc})
+        set {_got}  to tbow_stamp({_p}, {_pcx}, {_pcz})
+        tbow_award_coins({_p}, {_got})
+        send title "&a&lFREE STAMP" with subtitle "&76x6 at your feet!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lFREE STAMP!"
+        play sound "entity.player.levelup" at {_p}
+
+    else if {_buff} = 5:
+        set {_ploc} to location of {_p}
+        set {_pcx}  to floor(x-coordinate of {_ploc})
+        set {_pcz}  to floor(z-coordinate of {_ploc})
+        set {_got}  to tbow_stamp({_p}, {_pcx}, {_pcz})
+        tbow_award_coins({_p}, {_got})
+        set {_got2} to tbow_stamp({_p}, {_pcx} + 4, {_pcz})
+        tbow_award_coins({_p}, {_got2})
+        send title "&a&lDOUBLE FREE STAMP" with subtitle "&7Two free 6x6s!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lDOUBLE FREE STAMP!"
+        play sound "ui.toast.challenge_complete" at {_p}
+
+    else if {_buff} = 6:
+        set {tbow::shield::%{_p}%} to true
+        send title "&b&lSHIELD" with subtitle "&7Steal-proof this turn!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &b&lSHIELD!"
+        play sound "item.shield.block" at {_p}
+
+    else if {_buff} = 7:
+        set {_target} to ""
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    set {_target} to loop-value
+        if {_target} is not "":
+            tbow_erode({_target}, 12)
+            set {_tcc} to tbow_cc({tbow::color::%{_target}%})
+            send title "&c&lSABOTAGE!" with subtitle "&7Erased 12 blocks!" to {_p} for 3 seconds
+            send title "&c&lSABOTAGED!" with subtitle "&7Lost 12 blocks to %{_cc}%%{_p}%&7!" to {_target} for 3 seconds
+            broadcast "%{_cc}%%{_p}% &6rolled &c&lSABOTAGE!"
+            play sound "entity.tnt.primed" at {_target}
+
+    else if {_buff} = 8:
+        set {_best}   to ""
+        set {_bestsc} to 0
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    if {tbow::scores::%loop-value%} > {_bestsc}:
+                        set {_bestsc} to {tbow::scores::%loop-value%}
+                        set {_best} to loop-value
+        if {_best} is not "":
+            tbow_steal_blocks({_p}, {_best}, 10)
+            broadcast "%{_cc}%%{_p}% &6rolled &a&lBLOCK RAID!"
+            play sound "entity.item.pickup" at {_p}
+
+    else if {_buff} = 9:
+        set {_best}   to ""
+        set {_bestsc} to 0
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    if {tbow::scores::%loop-value%} > {_bestsc}:
+                        set {_bestsc} to {tbow::scores::%loop-value%}
+                        set {_best} to loop-value
+        if {_best} is not "":
+            tbow_erode({_best}, 20)
+            broadcast "%{_cc}%%{_p}% &6rolled &c&lMASS ERODE!"
+            play sound "entity.generic.explode" at {_best}
+
+    else if {_buff} = 10:
+        set {_ac} to 0
+        set {_v1} to ""
+        set {_v2} to ""
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    add 1 to {_ac}
+                    if {_ac} = 1:
+                        set {_v1} to loop-value
+                    if {_ac} = 2:
+                        set {_v2} to loop-value
+        if {_ac} >= 2:
+            tbow_swap_territories({_v1}, {_v2})
+            broadcast "%{_cc}%%{_p}% &6rolled &d&lCHAOS SWAP!"
+            play sound "entity.enderman.teleport" at {_v1}
+            play sound "entity.enderman.teleport" at {_v2}
+
+    else if {_buff} = 11:
+        set {_ox2}  to {@ox}
+        set {_oz2}  to {@oz}
+        set {_s2}   to {@size}
+        set {_w2}   to the world named "{@world}"
+        set {_oy2}  to {@oy}
+        set {_mat2} to tbow_block({tbow::color::%{_p}%})
+        set {_spread} to 0
+        loop 3 times:
+            set {_rx} to {_ox2} + random integer between 1 and {_s2}
+            set {_rz} to {_oz2} + random integer between 1 and {_s2}
+            loop 3 times:
+                set {_ln2} to loop-number-2
+                set {_bx2} to {_rx} + {_ln2} - 2
+                loop 3 times:
+                    set {_ln3} to loop-number-3
+                    set {_bz2} to {_rz} + {_ln3} - 2
+                    if {_bx2} >= {_ox2} + 1:
+                        if {_bx2} <= {_ox2} + {_s2}:
+                            if {_bz2} >= {_oz2} + 1:
+                                if {_bz2} <= {_oz2} + {_s2}:
+                                    set block at location({_bx2}, {_oy2}, {_bz2}, {_w2}) to {_mat2}
+                                    add 1 to {_spread}
+        add {_spread} to {tbow::scores::%{_p}%}
+        tbow_award_coins({_p}, {_spread})
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lSPREAD!"
+        play sound "block.slime.place" at {_p}
+
+    else if {_buff} = 12:
+        set {_ox3}  to {@ox}
+        set {_oz3}  to {@oz}
+        set {_s3}   to {@size}
+        set {_w3}   to the world named "{@world}"
+        set {_oy3}  to {@oy}
+        set {_mat3} to tbow_block({tbow::color::%{_p}%})
+        set {_reclaimed} to 0
+        loop {_s3} times:
+            set {_rx3} to {_ox3} + loop-number-1
+            loop {_s3} times:
+                set {_ln2r} to loop-number-2
+                set {_rz3} to {_oz3} + {_ln2r}
+                if {_reclaimed} < 8:
+                    if block at location({_rx3}, {_oy3}, {_rz3}, {_w3}) is white concrete:
+                        set block at location({_rx3}, {_oy3}, {_rz3}, {_w3}) to {_mat3}
+                        add 1 to {_reclaimed}
+        add {_reclaimed} to {tbow::scores::%{_p}%}
+        tbow_award_coins({_p}, {_reclaimed})
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lRECLAIM!"
+        play sound "block.note_block.bass" at {_p}
+
+    else if {_buff} = 13:
+        set {_target2} to ""
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    set {_target2} to loop-value
+        if {_target2} is not "":
+            tbow_erode({_target2}, 8)
+            broadcast "%{_cc}%%{_p}% &6rolled &c&lGHOST ERASER!"
+            play sound "entity.ghast.shoot" at {_target2}
+
+    else if {_buff} = 14:
+        set {_ox4}  to {@ox}
+        set {_oz4}  to {@oz}
+        set {_s4}   to {@size}
+        set {_w4}   to the world named "{@world}"
+        set {_oy4}  to {@oy}
+        set {_mat4} to tbow_block({tbow::color::%{_p}%})
+        set {_cr} to 0
+        loop 4 times:
+            set {_bx4} to {_ox4} + loop-number-1
+            loop 4 times:
+                set {_bz4} to {_oz4} + loop-number-2
+                set block at location({_bx4}, {_oy4}, {_bz4}, {_w4}) to {_mat4}
+                add 1 to {_cr}
+        set {_i4} to 0
+        loop 4 times:
+            add 1 to {_i4}
+            set {_bx4} to {_ox4} + {_s4} - 3 + {_i4} - 1
+            set {_j4} to 0
+            loop 4 times:
+                add 1 to {_j4}
+                set {_bz4} to {_oz4} + {_s4} - 3 + {_j4} - 1
+                set block at location({_bx4}, {_oy4}, {_bz4}, {_w4}) to {_mat4}
+                add 1 to {_cr}
+        add {_cr} to {tbow::scores::%{_p}%}
+        tbow_award_coins({_p}, {_cr})
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lCORNER RUSH!"
+        play sound "block.note_block.pling" at {_p}
+
+    else if {_buff} = 15:
+        set {_weakest2} to ""
+        set {_weaksc2}  to 999999
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    if {tbow::scores::%loop-value%} < {_weaksc2}:
+                        set {_weaksc2} to {tbow::scores::%loop-value%}
+                        set {_weakest2} to loop-value
+        if {_weakest2} is not "":
+            tbow_erode({_weakest2}, 30)
+            broadcast "%{_cc}%%{_p}% &6rolled &c&lMEGA ERODE!"
+            play sound "entity.generic.explode" at {_weakest2}
+
+    else if {_buff} = 16:
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    tbow_erode(loop-value, 5)
+                    play sound "entity.tnt.primed" at loop-value
+        broadcast "%{_cc}%%{_p}% &6rolled &c&lCOLOUR FLOOD!"
+
+    else if {_buff} = 17:
+        loop {tbow::players::*}:
+            if loop-value is not {_p}:
+                if {tbow::eliminated::*} does not contain "%loop-value%":
+                    tbow_steal_blocks({_p}, loop-value, 5)
+                    play sound "entity.item.pickup" at loop-value
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lMASS STEAL!"
+        play sound "ui.toast.challenge_complete" at {_p}
+
+    else if {_buff} = 18:
+        set {tbow::overstamp::%{_p}%} to true
+        send title "&a&lOVERSTAMP!" with subtitle "&7Next shot covers 14x14!" to {_p} for 3 seconds
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lOVERSTAMP!"
+        play sound "entity.ender_dragon.growl" at {_p}
+
+    else if {_buff} = 19:
+        set {_ox5}  to {@ox}
+        set {_oz5}  to {@oz}
+        set {_s5}   to {@size}
+        set {_w5}   to the world named "{@world}"
+        set {_oy5}  to {@oy}
+        set {_mat5} to tbow_block({tbow::color::%{_p}%})
+        set {_bg} to 0
+        loop {_s5} times:
+            set {_i5} to loop-number
+            set block at location({_ox5} + {_i5}, {_oy5}, {_oz5} + 1, {_w5}) to {_mat5}
+            set block at location({_ox5} + {_i5}, {_oy5}, {_oz5} + {_s5}, {_w5}) to {_mat5}
+            set block at location({_ox5} + 1, {_oy5}, {_oz5} + {_i5}, {_w5}) to {_mat5}
+            set block at location({_ox5} + {_s5}, {_oy5}, {_oz5} + {_i5}, {_w5}) to {_mat5}
+            add 4 to {_bg}
+        add {_bg} to {tbow::scores::%{_p}%}
+        tbow_award_coins({_p}, {_bg})
+        broadcast "%{_cc}%%{_p}% &6rolled &a&lBORDER GRAB!"
+        play sound "ui.toast.challenge_complete" at {_p}
+
+    else:
+        send title "&8&lNO LUCK..." with subtitle "&7Rare buff fizzled out." to {_p} for 3 seconds
+
+# ── FUNCTION: BEGIN A PLAYER'S TURN ──────────────────────────
+function tbow_begin_turn(p: player):
+    if {tbow::swordfight} is true:
+        stop
+    set {tbow::turn} to {_p}
+    set {tbow::turntimer} to 30
+    add 1 to {tbow::totalturns}
+    set {_cc} to tbow_cc({tbow::color::%{_p}%})
+    set {_mod} to {tbow::totalturns} - (floor({tbow::totalturns} / 10) * 10)
+    if {_mod} = 0:
+        tbow_sword_event()
+    set {_coins} to {tbow::coins::%{_p}%}
+    if {_coins} is not set:
+        set {_coins} to 0
+    # Remove any stray shop nuggets from all hotbar slots before re-setting
+    loop integers from 0 to 8:
+        if slot loop-number of {_p}'s inventory is gold nugget:
+            if name of slot loop-number of {_p}'s inventory contains "Shop":
+                set slot loop-number of {_p}'s inventory to air
+    # Refresh shop nugget with current coin balance
+    set slot 1 of {_p}'s inventory to gold nugget named "&6&lShop &7(%{_coins}%c)"
+    send title "%{_cc}%YOUR TURN" with subtitle "&7Shoot! &6%{_coins}%c in wallet" to {_p} for 3 seconds
+    loop {tbow::players::*}:
+        if loop-value is not {_p}:
+            send title "" with subtitle "%{_cc}%%{_p}%&7's turn" to loop-value for 2 seconds
+    broadcast "%{_cc}%%{_p}% &r&7— your turn! &6(%{_coins}%c)"
+
+# ── FUNCTION: SWORD EVENT ────────────────────────────────────
+function tbow_sword_event():
+    # Collect alive players sorted by score (insertion sort)
+    delete {_ranked::*}
+    set {_rc} to 0
+    loop {tbow::players::*}:
+        if {tbow::eliminated::*} does not contain "%loop-value%":
+            add 1 to {_rc}
+            set {_ranked::%{_rc}%} to loop-value
+    # Bubble-sort descending by score
+    loop {_rc} times:
+        loop {_rc} times:
+            set {_a} to loop-number-2
+            set {_b} to {_a} + 1
+            if {_b} <= {_rc}:
+                if {tbow::scores::%{_ranked::%{_a}%}%} < {tbow::scores::%{_ranked::%{_b}%}%}:
+                    set {_tmp} to {_ranked::%{_a}%}
+                    set {_ranked::%{_a}%} to {_ranked::%{_b}%}
+                    set {_ranked::%{_b}%} to {_tmp}
+    if {_rc} < 1:
+        stop
+
+    # Pause the turn timer
+    set {tbow::swordfight} to true
+    delete {tbow::turntimer}
+
+    broadcast "&8&l[⚔] &6&lSWORD ARENA &8&l— &7all players fight! Last one standing wins bonus!"
+    loop {tbow::players::*}:
+        if {tbow::eliminated::*} does not contain "%loop-value%":
+            play sound "entity.wither.spawn" at loop-value
+
+    # Save inventories and current locations, clear gear, give ranked swords
+    loop {_rc} times:
+        set {_i} to loop-number - 1
+        set {_fp} to {_ranked::%loop-number%}
+        # Save each hotbar/inventory slot individually
+        loop integers from 0 to 35:
+            set {tbow::swinv::%{_fp}%::%loop-number-2%} to slot loop-number-2 of {_fp}'s inventory
+        set {tbow::swloc::%{_fp}%} to location of {_fp}
+        clear inventory of {_fp}
+        set max health of {_fp} to 20
+        set health of {_fp} to 20
+        set {_fcc} to tbow_cc({tbow::color::%{_fp}%})
+        if {_i} = 0:
+            give {_fp} a diamond sword named "&b&l#1 Diamond Blade"
+            send title "&b&l#1" with subtitle "&7Diamond Sword — fight!" to {_fp} for 3 seconds
+        else if {_i} = 1:
+            give {_fp} an iron sword named "&7&l#2 Iron Blade"
+            send title "&7&l#2" with subtitle "&7Iron Sword — fight!" to {_fp} for 3 seconds
+        else if {_i} = 2:
+            give {_fp} a wooden sword named "&6&l#3 Wooden Sword"
+            send title "&6&l#3" with subtitle "&7Wooden Sword — fight!" to {_fp} for 3 seconds
+        else:
+            give {_fp} a wooden shovel named "&c&l#4 Wooden Shovel"
+            send title "&c&l#4" with subtitle "&7Wooden Shovel — fight!" to {_fp} for 3 seconds
+
+    # Teleport to fight arena (100 blocks above main arena center)
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_oy} to {@oy}
+    set {_s}  to {tbow::arenasize}
+    set {_w}  to the world named "{@world}"
+    set {_cx} to {_ox} + floor({_s} / 2)
+    set {_cz} to {_oz} + floor({_s} / 2)
+    set {_fy} to {_oy} + 100
+    # Build a 20x20 flat stone platform for the fight
+    loop 20 times:
+        set {_pxi} to loop-number - 1
+        set {_pz} to 0
+        loop 20 times:
+            set block at location({_cx} - 10 + {_pxi}, {_fy} - 1, {_cz} - 10 + {_pz}, {_w}) to stone
+            add 1 to {_pz}
+    # Spawn positions spaced around center
+    loop {_rc} times:
+        set {_fp} to {_ranked::%loop-number%}
+        set {_angle} to (loop-number - 1) * (360 / {_rc})
+        set {_spx} to {_cx} + round(7 * sin({_angle}))
+        set {_spz} to {_cz} + round(7 * cos({_angle}))
+        teleport {_fp} to location({_spx}, {_fy}, {_spz}, {_w})
+        set gamemode of {_fp} to survival
+
+# ── FUNCTION: ADVANCE TO NEXT TURN ───────────────────────────
+function tbow_next_turn():
+    set {_total} to size of {tbow::players::*}
+    if {_total} is 0:
+        stop
+    loop {_total} times:
+        add 1 to {tbow::turnindex}
+        if {tbow::turnindex} > {_total}:
+            set {tbow::turnindex} to 1
+        set {_candidate} to {tbow::players::%{tbow::turnindex}%}
+        if {tbow::eliminated::*} does not contain "%{_candidate}%":
+            tbow_begin_turn({_candidate})
+            stop
+
+# ── EVENT: RIGHT-CLICK GOLD NUGGET = SHOP ────────────────────
+on right click:
+    if {tbow::active} is not true:
+        stop
+    if {tbow::players::*} does not contain player:
+        stop
+    if player's held item is not gold nugget:
+        stop
+    if name of player's held item does not contain "Shop":
+        stop
+    cancel event
+    tbow_open_shop(player)
+
+# ── EVENT: BOW SHOOT = STAMP TERRITORY ───────────────────────
+on projectile launch:
+    if {tbow::active} is not true:
+        stop
+    if shooter is not a player:
+        stop
+    if shooter is not {tbow::turn}:
+        send action bar "&cNot your turn!" to shooter
+        cancel event
+        stop
+
+    cancel event
+    set {_p}  to shooter
+    set {_w}  to the world named "{@world}"
+    set {_oy} to {@oy}
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_s}  to {@size}
+
+    set {_dest} to target block of {_p}
+    if {_dest} is not set:
+        send "&cNo valid target in range!" to {_p}
+        stop
+
+    set {_destloc} to location of {_dest}
+    set {_dx} to floor(x-coordinate of {_destloc})
+    set {_dz} to floor(z-coordinate of {_destloc})
+
+    if {_dx} <= {_ox}:
+        send "&cOut of bounds!" to {_p}
+        stop
+    if {_dx} >= {_ox} + {_s} + 1:
+        send "&cOut of bounds!" to {_p}
+        stop
+    if {_dz} <= {_oz}:
+        send "&cOut of bounds!" to {_p}
+        stop
+    if {_dz} >= {_oz} + {_s} + 1:
+        send "&cOut of bounds!" to {_p}
+        stop
+
+    teleport {_p} to location({_dx}, {_oy} + 1, {_dz}, {_w})
+    play sound "entity.arrow.hit_player" at {_p}
+
+    set {_newblocks} to 0
+    set {_cc} to tbow_cc({tbow::color::%{_p}%})
+
+    if {tbow::bigstamp::%{_p}%} is true:
+        delete {tbow::bigstamp::%{_p}%}
+        set {_mat} to tbow_block({tbow::color::%{_p}%})
+        set {_bigcount} to 0
+        loop 10 times:
+            set {_xi} to loop-number-1 - 5
+            loop 10 times:
+                set {_innerb} to loop-number-2
+                set {_zi} to {_innerb} - 5
+                set {_bx} to {_dx} + {_xi}
+                set {_bz} to {_dz} + {_zi}
+                if {_bx} < {_ox} + 1:
+                    set {_bx} to {_ox} + 1
+                if {_bx} > {_ox} + {_s}:
+                    set {_bx} to {_ox} + {_s}
+                if {_bz} < {_oz} + 1:
+                    set {_bz} to {_oz} + 1
+                if {_bz} > {_oz} + {_s}:
+                    set {_bz} to {_oz} + {_s}
+                if block at location({_bx}, {_oy}, {_bz}, {_w}) is not {_mat}:
+                    set block at location({_bx}, {_oy}, {_bz}, {_w}) to {_mat}
+                    add 1 to {_bigcount}
+        add {_bigcount} to {tbow::scores::%{_p}%}
+        set {_newblocks} to {_bigcount}
+        send title "" with subtitle "%{_cc}%&lBIG STAMP! +%{_bigcount}% blocks!" to {_p} for 2 seconds
+        play sound "entity.player.levelup" at {_p}
+
+    else if {tbow::overstamp::%{_p}%} is true:
+        delete {tbow::overstamp::%{_p}%}
+        set {_mat} to tbow_block({tbow::color::%{_p}%})
+        set {_overcount} to 0
+        loop 14 times:
+            set {_xi} to loop-number-1 - 7
+            loop 14 times:
+                set {_innero} to loop-number-2
+                set {_zi} to {_innero} - 7
+                set {_bx} to {_dx} + {_xi}
+                set {_bz} to {_dz} + {_zi}
+                if {_bx} < {_ox} + 1:
+                    set {_bx} to {_ox} + 1
+                if {_bx} > {_ox} + {_s}:
+                    set {_bx} to {_ox} + {_s}
+                if {_bz} < {_oz} + 1:
+                    set {_bz} to {_oz} + 1
+                if {_bz} > {_oz} + {_s}:
+                    set {_bz} to {_oz} + {_s}
+                if block at location({_bx}, {_oy}, {_bz}, {_w}) is not {_mat}:
+                    set block at location({_bx}, {_oy}, {_bz}, {_w}) to {_mat}
+                    add 1 to {_overcount}
+        add {_overcount} to {tbow::scores::%{_p}%}
+        set {_newblocks} to {_overcount}
+        send title "" with subtitle "%{_cc}%&lOVERSTAMP! +%{_overcount}% blocks!" to {_p} for 2 seconds
+        play sound "entity.player.levelup" at {_p}
+
+    else:
+        set {_newblocks} to tbow_stamp({_p}, {_dx}, {_dz})
+        play sound "block.stone.place" at {_p}
+
+    tbow_award_coins({_p}, {_newblocks})
+    tbow_check_upgrade_strip({_p})
+    tbow_check_scores()
+    tbow_maybe_buff({_p})
+
+    if {tbow::tripleshot::%{_p}%} is set:
+        subtract 1 from {tbow::tripleshot::%{_p}%}
+        if {tbow::tripleshot::%{_p}%} > 0:
+            send action bar "&b%{tbow::tripleshot::%{_p}%}% shot(s) remaining!" to {_p}
+            stop
+        else:
+            delete {tbow::tripleshot::%{_p}%}
+
+    if {tbow::extraturn::%{_p}%} is true:
+        delete {tbow::extraturn::%{_p}%}
+        send action bar "&aBonus shot!" to {_p}
+        stop
+
+    delete {tbow::shield::%{_p}%}
+    tbow_next_turn()
+
+# ── EVENT: LOCK PHYSICAL MOVEMENT ────────────────────────────
+on player move:
+    if {tbow::active} is not true:
+        stop
+    if {tbow::players::*} does not contain player:
+        stop
+    if gamemode of player is spectator:
+        stop
+    if {tbow::swordfight} is true:
+        stop
+    if floor(x-coordinate of past event-location) = floor(x-coordinate of event-location):
+        if floor(y-coordinate of past event-location) = floor(y-coordinate of event-location):
+            if floor(z-coordinate of past event-location) = floor(z-coordinate of event-location):
+                stop
+    cancel event
+
+# ── EVENT: PRESSURE PLATE = CENTER BONUS ─────────────────────
+on step on stone pressure plate or oak pressure plate or spruce pressure plate or birch pressure plate or jungle pressure plate or acacia pressure plate or dark oak pressure plate or crimson pressure plate or warped pressure plate or polished blackstone pressure plate:
+    if {tbow::active} is not true:
+        stop
+    if {tbow::players::*} does not contain player:
+        stop
+    if player is not {tbow::turn}:
+        stop
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_s}  to {@size}
+    set {_cx} to {_ox} + floor({_s} / 2)
+    set {_cz} to {_oz} + floor({_s} / 2)
+    set {_ploc} to location of player
+    if floor(x-coordinate of {_ploc}) = floor({_cx}):
+        if floor(z-coordinate of {_ploc}) = floor({_cz}):
+            set {_got} to tbow_stamp(player, floor({_cx}), floor({_cz}))
+            tbow_award_coins(player, {_got})
+            send "&6&lCENTER BONUS &r&7— free 6x6 stamp!" to player
+            play sound "block.note_block.pling" at player
+
+# ── EVENT: SWORD FIGHT DEATH ─────────────────────────────────
+on death of player:
+    if {tbow::active} is not true:
+        stop
+    if {tbow::swordfight} is not true:
+        stop
+    if {tbow::players::*} does not contain victim:
+        stop
+
+    set {_vcc} to tbow_cc({tbow::color::%victim%})
+    broadcast "&8&l[⚔] %{_vcc}%%victim% &7was eliminated from the sword arena!"
+    play sound "entity.wither.death" at victim
+    wait 1 tick
+    set gamemode of victim to spectator
+
+    # Convert eliminated player's territory to neutral (white concrete)
+    set {_dmat} to tbow_block({tbow::color::%victim%})
+    set {_dw}   to the world named "{@world}"
+    set {_doy}  to {@oy}
+    set {_dox}  to {@ox}
+    set {_doz}  to {@oz}
+    set {_ds}   to {@size}
+    set {_dtotal} to {_ds} * {_ds}
+    loop {_dtotal} times:
+        set {_di}  to loop-number - 1
+        set {_dxi} to floor({_di} / {_ds})
+        set {_dzi} to {_di} - (floor({_di} / {_ds}) * {_ds})
+        set {_dx2} to {_dox} + {_dxi} + 1
+        set {_dz2} to {_doz} + {_dzi} + 1
+        if block at location({_dx2}, {_doy}, {_dz2}, {_dw}) is {_dmat}:
+            set block at location({_dx2}, {_doy}, {_dz2}, {_dw}) to white concrete
+    set {_dcc} to tbow_cc({tbow::color::%victim%})
+    broadcast "&8[⚔] %{_dcc}%%victim%&7's territory has turned &fneutral&7!"
+    add "%victim%" to {tbow::eliminated::*}
+
+    # Count survivors still alive in the arena
+    set {_survivors} to 0
+    set {_lastsurvivior} to ""
+    loop {tbow::players::*}:
+        set {_lp} to loop-value
+        if {tbow::eliminated::*} does not contain "%{_lp}%":
+            if gamemode of {_lp} is survival:
+                add 1 to {_survivors}
+                set {_lastsurvivior} to {_lp}
+
+    # Award winner bonus only if last one standing
+    if {_survivors} = 1:
+        if {_lastsurvivior} is not "":
+            set {_wcc} to tbow_cc({tbow::color::%{_lastsurvivior}%})
+            broadcast "&6&l[⚔] SWORD ARENA &r&7— %{_wcc}%%{_lastsurvivior}% &7wins! +15 bonus coins!"
+            send title "&6&l⚔ ARENA WIN!" with subtitle "&7+15 coins bonus!" to {_lastsurvivior} for 4 seconds
+            add 15 to {tbow::coins::%{_lastsurvivior}%}
+            play sound "ui.toast.challenge_complete" at {_lastsurvivior}
+
+    # End the arena and send everyone back after a short delay
+    wait 60 ticks
+    loop {tbow::players::*}:
+        set {_fp} to loop-value
+        if {tbow::eliminated::*} does not contain "%{_fp}%":
+            set gamemode of {_fp} to adventure
+            clear inventory of {_fp}
+            set max health of {_fp} to 6
+            set health of {_fp} to 6
+            # Restore saved inventory slot by slot
+            loop integers from 0 to 35:
+                set slot loop-number-2 of {_fp}'s inventory to {tbow::swinv::%{_fp}%::%loop-number-2%}
+            # Teleport back to their minigame position
+            teleport {_fp} to {tbow::swloc::%{_fp}%}
+        loop integers from 0 to 35:
+            delete {tbow::swinv::%{_fp}%::%loop-number-2%}
+        delete {tbow::swloc::%{_fp}%}
+
+    delete {tbow::swordfight}
+    # Remove the fight platform
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_s}  to {tbow::arenasize}
+    set {_oy} to {@oy}
+    set {_w}  to the world named "{@world}"
+    set {_cx} to {_ox} + floor({_s} / 2)
+    set {_cz} to {_oz} + floor({_s} / 2)
+    set {_fy} to {_oy} + 100
+    loop 20 times:
+        set {_pxi} to loop-number - 1
+        set {_pz} to 0
+        loop 20 times:
+            set block at location({_cx} - 10 + {_pxi}, {_fy} - 1, {_cz} - 10 + {_pz}, {_w}) to air
+            add 1 to {_pz}
+
+    broadcast "&8&l[⚔] &7Sword arena over — resuming the game!"
+    tbow_check_scores()
+    if {tbow::active} is true:
+        tbow_next_turn()
+
+# ── FUNCTION: SCORE SCAN AND ELIMINATION ─────────────────────
+function tbow_check_scores():
+    set {_w}  to the world named "{@world}"
+    set {_oy} to {@oy}
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_s}  to {@size}
+
+    loop {tbow::players::*}:
+        set {_p} to loop-value
+        if {tbow::eliminated::*} contains "%{_p}%":
+            continue loop
+        set {_mat}   to tbow_block({tbow::color::%{_p}%})
+        set {_cnt}   to 0
+        set {_total} to {_s} * {_s}
+        loop {_total} times:
+            set {_i}  to loop-number - 1
+            set {_xi} to floor({_i} / {_s})
+            set {_zi} to {_i} - (floor({_i} / {_s}) * {_s})
+            set {_x}  to {_ox} + {_xi} + 1
+            set {_z}  to {_oz} + {_zi} + 1
+            if block at location({_x}, {_oy}, {_z}, {_w}) is {_mat}:
+                add 1 to {_cnt}
+        set {tbow::scores::%{_p}%} to {_cnt}
+        tbow_check_upgrade_strip({_p})
+        if {_cnt} <= 0:
+            add "%{_p}%" to {tbow::eliminated::*}
+            set {_ecc} to tbow_cc({tbow::color::%{_p}%})
+            tbow_dramatic_elimination({_p})
+
+    set {_alive}  to 0
+    set {_winner} to ""
+    loop {tbow::players::*}:
+        if {tbow::eliminated::*} does not contain "%loop-value%":
+            add 1 to {_alive}
+            set {_winner} to loop-value
+    if {_alive} <= 1:
+        tbow_end_game({_winner})
+
+# ── FUNCTION: ERODE WITH ARMOR REDUCTION ─────────────────────
+function tbow_erode(p: player, amount: number):
+    set {_realamt} to {_amount}
+    if {tbow::armor::%{_p}%} is true:
+        set {_realamt} to floor({_amount} / 2)
+        delete {tbow::armor::%{_p}%}
+        send "&b&lARMOR &7absorbed half! (%{_realamt}% removed instead of %{_amount}%)" to {_p}
+    set {_mat} to tbow_block({tbow::color::%{_p}%})
+    set {_w}   to the world named "{@world}"
+    set {_oy}  to {@oy}
+    set {_ox}  to {@ox}
+    set {_oz}  to {@oz}
+    set {_s}   to {@size}
+    set {_rem} to 0
+    loop 300 times:
+        if {_rem} >= {_realamt}:
+            stop
+        set {_x} to {_ox} + random integer between 1 and {_s}
+        set {_z} to {_oz} + random integer between 1 and {_s}
+        set {_loc} to location({_x}, {_oy}, {_z}, {_w})
+        if block at {_loc} is {_mat}:
+            set block at {_loc} to white concrete
+            add 1 to {_rem}
+
+# ── FUNCTION: STEAL BLOCKS WITH ARMOR + SHIELD ───────────────
+function tbow_steal_blocks(thief: player, victim: player, amount: number):
+    if {tbow::shield::%{_victim}%} is true:
+        send "&7%{_victim}% is shielded — steal blocked!" to {_thief}
+        stop
+    set {_realamt} to {_amount}
+    if {tbow::armor::%{_victim}%} is true:
+        set {_realamt} to floor({_amount} / 2)
+        delete {tbow::armor::%{_victim}%}
+        send "&b&lARMOR &7absorbed half the steal! (%{_realamt}% taken instead of %{_amount}%)" to {_victim}
+    set {_vmat} to tbow_block({tbow::color::%{_victim}%})
+    set {_tmat} to tbow_block({tbow::color::%{_thief}%})
+    set {_w}    to the world named "{@world}"
+    set {_oy}   to {@oy}
+    set {_ox}   to {@ox}
+    set {_oz}   to {@oz}
+    set {_s}    to {@size}
+    set {_done} to 0
+    loop 300 times:
+        if {_done} >= {_realamt}:
+            stop
+        set {_x} to {_ox} + random integer between 1 and {_s}
+        set {_z} to {_oz} + random integer between 1 and {_s}
+        set {_loc} to location({_x}, {_oy}, {_z}, {_w})
+        if block at {_loc} is {_vmat}:
+            set block at {_loc} to {_tmat}
+            add 1 to {_done}
+
+# ── FUNCTION: SWAP TWO PLAYERS' TERRITORIES ──────────────────
+function tbow_swap_territories(a: player, b: player):
+    set {_amat}  to tbow_block({tbow::color::%{_a}%})
+    set {_bmat}  to tbow_block({tbow::color::%{_b}%})
+    set {_w}     to the world named "{@world}"
+    set {_oy}    to {@oy}
+    set {_ox}    to {@ox}
+    set {_oz}    to {@oz}
+    set {_s}     to {@size}
+    set {_total} to {_s} * {_s}
+    loop {_total} times:
+        set {_i}  to loop-number - 1
+        set {_xi} to floor({_i} / {_s})
+        set {_zi} to {_i} - (floor({_i} / {_s}) * {_s})
+        set {_x}  to {_ox} + {_xi} + 1
+        set {_z}  to {_oz} + {_zi} + 1
+        if block at location({_x}, {_oy}, {_zi}, {_w}) is {_amat}:
+            set block at location({_x}, {_oy}, {_zi}, {_w}) to glass
+    loop {_total} times:
+        set {_i}  to loop-number - 1
+        set {_xi} to floor({_i} / {_s})
+        set {_zi} to {_i} - (floor({_i} / {_s}) * {_s})
+        set {_x}  to {_ox} + {_xi} + 1
+        set {_z}  to {_oz} + {_zi} + 1
+        if block at location({_x}, {_oy}, {_zi}, {_w}) is {_bmat}:
+            set block at location({_x}, {_oy}, {_zi}, {_w}) to {_amat}
+    loop {_total} times:
+        set {_i}  to loop-number - 1
+        set {_xi} to floor({_i} / {_s})
+        set {_zi} to {_i} - (floor({_i} / {_s}) * {_s})
+        set {_x}  to {_ox} + {_xi} + 1
+        set {_z}  to {_oz} + {_zi} + 1
+        if block at location({_x}, {_oy}, {_zi}, {_w}) is glass:
+            set block at location({_x}, {_oy}, {_zi}, {_w}) to {_bmat}
+
+# ── FUNCTION: DRAMATIC ELIMINATION ──────────────────────────
+function tbow_dramatic_elimination(p: player):
+    set {_ecc} to tbow_cc({tbow::color::%{_p}%})
+    broadcast "&8&l[!] &7%{_ecc}%%{_p}% &7is going down..."
+    play sound "entity.wither.ambient" at {_p}
+    send title "&c&l3" with subtitle "&7Your territory is crumbling!" to {_p} for 1 second
+    loop all players:
+        send title "" with subtitle "&c%{_ecc}%%{_p}% &7is being eliminated..." to loop-player for 1 second
+    wait 20 ticks
+    send title "&c&l2" with subtitle "&7Your territory is crumbling!" to {_p} for 1 second
+    play sound "entity.tnt.primed" at {_p}
+    wait 20 ticks
+    send title "&c&l1" with subtitle "&7Your territory is crumbling!" to {_p} for 1 second
+    play sound "entity.tnt.primed" at {_p}
+    wait 20 ticks
+    send title "&4&lELIMINATED" with subtitle "&7You have no territory left." to {_p} for 4 seconds
+    play sound "entity.wither.death" at {_p}
+    play sound "entity.generic.explode" at {_p}
+    broadcast "%{_ecc}%%{_p}% &7has been &c&lELIMINATED&7!"
+    set gamemode of {_p} to spectator
+
+# ── FUNCTION: END GAME WITH PODIUM ───────────────────────────
+function tbow_end_game(winner: player):
+    set {_cc}     to tbow_cc({tbow::color::%{_winner}%})
+    set {_wcoins} to {tbow::coins::%{_winner}%}
+    if {_wcoins} is not set:
+        set {_wcoins} to 0
+    set {tbow::active} to false
+    delete {tbow::turntimer}
+    broadcast "&6&l======= GAME OVER ======="
+    broadcast "%{_cc}%%{_winner}% &6wins! &f%{tbow::scores::%{_winner}%}% &6blocks | &6%{_wcoins}%c earned"
+    broadcast "&6&l========================"
+    # Teleport everyone to a podium spot above the arena center
+    set {_ox} to {@ox}
+    set {_oz} to {@oz}
+    set {_oy} to {@oy}
+    set {_s}  to {@size}
+    set {_w}  to the world named "{@world}"
+    set {_cx} to {_ox} + floor({_s} / 2)
+    set {_cz} to {_oz} + floor({_s} / 2)
+    loop all players:
+        teleport loop-player to location({_cx}, {_oy} + 10, {_cz}, {_w})
+        set gamemode of loop-player to spectator
+    wait 10 ticks
+    # Show winner title to all
+    loop all players:
+        send title "&6&lWINNER!" with subtitle "%{_cc}%%{_winner}% &f— %{tbow::scores::%{_winner}%}% blocks!" to loop-player for 6 seconds
+    # Fireworks for 5 seconds
+    loop 10 times:
+        set {_fx} to {_cx} + random integer between -5 and 5
+        set {_fz} to {_cz} + random integer between -5 and 5
+        spawn a firework at location({_fx}, {_oy} + 1, {_fz}, {_w})
+        wait 10 ticks
+    wait 40 ticks
+    tbow_reset()
+
+# ── FUNCTION: RESET ───────────────────────────────────────────
+function tbow_reset():
+    set {tbow::active} to false
+    loop {tbow::players::*}:
+        set {_p} to loop-value
+        set gamemode of {_p} to creative
+        clear inventory of {_p}
+        set max health of {_p} to 20
+        set health of {_p} to 20
+        set display name of {_p} to "%{_p}%"
+        teleport {_p} to location(0, 64, 0, the world named "world")
+    delete {tbow::players::*}
+    delete {tbow::turn}
+    delete {tbow::turnindex}
+    delete {tbow::totalturns}
+    delete {tbow::swordfight}
+    delete {tbow::swinv::*}
+    delete {tbow::swloc::*}
+    delete {tbow::eliminated::*}
+    delete {tbow::scores::*}
+    delete {tbow::coins::*}
+    delete {tbow::powerup::*}
+    delete {tbow::bigstamp::*}
+    delete {tbow::overstamp::*}
+    delete {tbow::extraturn::*}
+    delete {tbow::tripleshot::*}
+    delete {tbow::shield::*}
+    delete {tbow::armor::*}
+    delete {tbow::doublecoins::*}
+    delete {tbow::lastupgrade::*}
+    delete {tbow::turntimer}
+    delete {tbow::sidebar::*}
+    delete {tbow::arenasize}
+
+# ── SCOREBOARD: SIDEBAR + ACTION BAR + TURN TIMER ────────────
+every 1 second:
+    if {tbow::active} is not true:
+        stop
+
+    # Saturation keepalive
+    loop {tbow::players::*}:
+        if {tbow::eliminated::*} does not contain "%loop-value%":
+            apply saturation 10 to loop-value for 3 seconds
+
+    # Turn timer countdown
+    if {tbow::turntimer} is set:
+        subtract 1 from {tbow::turntimer}
+        if {tbow::turntimer} <= 0:
+            set {_timedout} to {tbow::turn}
+            if {_timedout} is set:
+                send title "&c&lTIME'S UP!" with subtitle "&7Your turn was skipped!" to {_timedout} for 2 seconds
+                broadcast "&7%{_timedout}% &7ran out of time — turn skipped!"
+                play sound "block.note_block.bass" at {_timedout}
+                delete {tbow::shield::%{_timedout}%}
+                tbow_next_turn()
+                stop
+
+    # Build sidebar lines
+    set {_tc}   to tbow_cc({tbow::color::%{tbow::turn}%})
+    set {_timer} to {tbow::turntimer}
+    if {_timer} is not set:
+        set {_timer} to 0
+
+    # Color the timer red when 10 or under
+    set {_timercol} to "&a"
+    if {_timer} <= 10:
+        set {_timercol} to "&c"
+
+    set {_nextboss} to 10 - ({tbow::totalturns} - (floor({tbow::totalturns} / 10) * 10))
+
+    # Action bar string
+    set {_scores} to ""
+    loop {tbow::players::*}:
+        set {_pp}  to loop-value
+        set {_pcc} to tbow_cc({tbow::color::%{_pp}%})
+        set {_pc}  to {tbow::coins::%{_pp}%}
+        if {_pc} is not set:
+            set {_pc} to 0
+        if {tbow::eliminated::*} contains "%{_pp}%":
+            set {_scores} to "%{_scores}%%{_pcc}%%{_pp}%&7:&cOUT &8| "
+        else:
+            set {_scores} to "%{_scores}%%{_pcc}%%{_pp}%&7:%{tbow::scores::%{_pp}%}%b &6%{_pc}%c &8| "
+
+    loop {tbow::players::*}:
+        set {_p} to loop-value
+        if {_p} is {tbow::turn}:
+            send action bar "%{_scores}%%{_timercol}%⏱ %{_timer}%s %{_tc}%>>> YOUR TURN <<<" to {_p}
+        else:
+            send action bar "%{_scores}%%{_timercol}%⏱ %{_timer}%s %{_tc}%%{tbow::turn}%&7's turn" to {_p}
+
+    # Sidebar scoreboard
+
+
